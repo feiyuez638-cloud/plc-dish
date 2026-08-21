@@ -1,0 +1,678 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>培养皿控制台</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --line:#30363d; --ink:#e6edf3; --dim:#8b949e;
+    --ok:#3fb950; --warn:#d29922; --bad:#f85149; --acc:#58a6ff; --me:#1f6feb;
+    --mono:ui-monospace,"Cascadia Code",Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--ink);overflow:hidden;
+       font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+
+  /* 三段式：顶部状态条 / 中间主区 / 底部输入 */
+  .app{display:grid;grid-template-rows:auto 1fr;height:100vh}
+
+  /* ---- 状态条 ---- */
+  .bar{display:flex;align-items:center;gap:14px;padding:9px 16px;
+       border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+  .bar b{font-size:14px}
+  .chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--dim);
+        background:#0d1117;border:1px solid var(--line);border-radius:20px;padding:3px 10px}
+  .chip .v{color:var(--ink);font-family:var(--mono)}
+  .dot{width:8px;height:8px;border-radius:50%;flex:none}
+
+  /* ---- 主区：动作流 + 侧栏 ---- */
+  .main{display:grid;grid-template-columns:1fr 300px;min-height:0}
+  /* 窄屏默认收起侧栏；顶部"控制"按钮切 body.side-open 把它拉出来。
+     之前这里只写了 display:none，按钮做的却是 scrollIntoView——
+     宽屏看不出反应、窄屏根本滚不到，等于没做 */
+  @media(max-width:1100px){
+    .main{grid-template-columns:1fr}
+    #side{display:none}
+    body.side-open .main{grid-template-columns:1fr}
+    body.side-open .feedwrap{display:none}
+    body.side-open #side{display:flex}
+  }
+  /* 宽屏点"控制"给侧栏一个高亮，让人知道它在哪 */
+  #side.flash{animation:flash 1s ease}
+  @keyframes flash{0%,100%{background:transparent}30%{background:#1c2333}}
+
+  .feedwrap{display:grid;grid-template-rows:1fr auto;min-height:0;
+            border-right:1px solid var(--line)}
+  #feed{overflow-y:auto;padding:16px 18px;display:flex;flex-direction:column;gap:10px}
+  #feed::-webkit-scrollbar{width:9px}
+  #feed::-webkit-scrollbar-thumb{background:#30363d;border-radius:5px}
+
+  .ev{display:flex;gap:10px;align-items:flex-start;animation:in .18s ease}
+  @keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .ev .ic{flex:none;width:52px;text-align:center;font-size:11px;padding:3px 0;
+          border-radius:5px;background:#21262d;color:var(--dim);font-family:var(--mono)}
+  .ev .body{flex:1;min-width:0}
+  .ev .t{font-size:13px;word-break:break-word}
+  .ev .d{font-size:12px;color:var(--dim);margin-top:2px;white-space:pre-wrap;
+         word-break:break-word;max-height:190px;overflow:auto}
+  .ev .when{font-size:11px;color:#6e7681;font-family:var(--mono);flex:none}
+
+  .ev.feed  .ic{background:#1c2b1c;color:var(--ok)}
+  .ev.eval  .ic{background:#1c2333;color:var(--acc)}
+  .ev.snapshot .ic,.ev.rollback .ic{background:#2b2416;color:var(--warn)}
+  .ev.power .ic,.ev.config_set .ic,.ev.load_model .ic{background:#2d1f2b;color:#db61a2}
+
+  /* 问答用对话气泡 */
+  .qa{display:flex;flex-direction:column;gap:6px}
+  .bub{max-width:82%;padding:9px 13px;border-radius:12px;font-size:13px;
+       white-space:pre-wrap;word-break:break-word}
+  .bub.q{align-self:flex-end;background:var(--me);color:#fff;border-bottom-right-radius:3px}
+  .bub.a{align-self:flex-start;background:#21262d;border:1px solid var(--line);
+         border-bottom-left-radius:3px;max-height:320px;overflow:auto}
+  .bub .lab{font-size:11px;opacity:.75;margin-bottom:3px;font-family:var(--mono)}
+
+  /* ---- 输入区 ---- */
+  .compose{border-top:1px solid var(--line);background:var(--panel);padding:10px 14px}
+  .crow{display:flex;gap:8px;align-items:flex-end}
+  textarea{flex:1;background:#0d1117;border:1px solid var(--line);border-radius:8px;
+           color:var(--ink);padding:9px 12px;font:14px/1.5 inherit;resize:none;
+           min-height:42px;max-height:150px}
+  textarea:focus{outline:none;border-color:var(--acc)}
+
+  /* ---- 侧栏小面板 ---- */
+  #side{overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:11px}
+  .card h3{margin:0 0 8px;font-size:11px;color:var(--dim);font-weight:600;
+           letter-spacing:.6px;text-transform:uppercase}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  button{background:#21262d;color:var(--ink);border:1px solid var(--line);border-radius:6px;
+         padding:7px 11px;cursor:pointer;font:13px inherit;font-family:inherit}
+  button:hover:not(:disabled){border-color:var(--acc);color:var(--acc)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button.primary{background:var(--me);border-color:var(--me);color:#fff}
+  button.primary:hover:not(:disabled){background:#388bfd;color:#fff}
+  button.danger:hover:not(:disabled){border-color:var(--bad);color:var(--bad)}
+  button.wide{width:100%}
+  input[type=text]{width:100%;background:#0d1117;border:1px solid var(--line);
+                   border-radius:6px;padding:6px 9px;color:var(--ink);font:13px inherit}
+  input[type=text]:focus{outline:none;border-color:var(--acc)}
+  .kv{display:flex;justify-content:space-between;font-size:12px;padding:3px 0}
+  .kv span:first-child{color:var(--dim)}
+  .kv span:last-child{font-family:var(--mono)}
+  .bars{display:flex;align-items:flex-end;gap:2px;height:44px;margin-top:6px}
+  .bar1{flex:1;background:var(--acc);border-radius:2px 2px 0 0;min-height:2px;opacity:.85}
+  .pend{border:1px solid var(--warn);border-radius:6px;padding:8px;margin-bottom:6px;font-size:12px}
+  .muted{color:var(--dim);font-size:12px}
+  #drop{border:1.5px dashed var(--line);border-radius:8px;padding:16px 10px;
+        text-align:center;cursor:pointer;color:var(--dim);font-size:12px;
+        transition:border-color .15s,background .15s}
+  #drop:hover,#drop.over{border-color:var(--acc);color:var(--acc);background:#111a26}
+  .ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+  #toast{position:fixed;right:16px;bottom:16px;background:var(--panel);
+         border:1px solid var(--acc);border-radius:8px;padding:10px 14px;max-width:400px;
+         display:none;font-size:13px;z-index:99;box-shadow:0 8px 24px rgba(0,0,0,.55)}
+  dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);
+         border-radius:10px;padding:0;max-width:94vw;width:1180px}
+  dialog::backdrop{background:rgba(0,0,0,.7)}
+  .dlghead{display:flex;align-items:center;gap:10px;padding:10px 14px;
+           border-bottom:1px solid var(--line)}
+  .dlghead b{flex:1;font-size:14px}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <div class="bar">
+    <b>培养皿</b>
+    <span class="chip"><span class="dot" id="d-dot" style="background:#6e7681"></span>
+      <span class="v" id="c-state">连接中</span></span>
+    <span class="chip">隔离 <span class="v" id="c-iso">—</span></span>
+    <span class="chip">后端 <span class="v" id="c-backend">—</span></span>
+    <span class="chip">路由 <span class="v" id="c-route">—</span></span>
+    <span class="chip">GPU <span class="v" id="c-gpu">—</span></span>
+    <span class="chip">均分 <span class="v" id="c-score">—</span></span>
+    <span class="chip">错题 <span class="v" id="c-lessons">0</span></span>
+    <span class="chip">管家
+      <span class="dot" id="k-dot" style="background:#6e7681"></span>
+      <span class="v" id="k-run">—</span></span>
+    <span style="flex:1"></span>
+    <button onclick="openDesk()">桌面</button>
+    <button onclick="toggleSide()">控制</button>
+  </div>
+
+  <div class="main">
+    <div class="feedwrap">
+      <div id="feed"></div>
+
+      <div class="compose">
+        <div class="crow">
+          <textarea id="q" rows="1" placeholder="问培养皿点什么…（Enter 发送，Shift+Enter 换行）"
+                    oninput="autoGrow(this)" onkeydown="onKey(event)"></textarea>
+          <button class="primary" id="btn-send" onclick="ask()">发送</button>
+        </div>
+        <div class="muted" style="margin-top:5px" id="hint">
+          培养皿断网，问题走挂载目录送进去，每一次问答都会留痕
+        </div>
+      </div>
+    </div>
+
+    <div id="side">
+      <div class="card">
+        <h3>操作</h3>
+        <div class="grid2">
+          <button class="primary" onclick="act('eval',{})">跑评测</button>
+          <button onclick="act('snapshot',{tag:'手动'})">打快照</button>
+          <button onclick="act('request_power',{action:'start'})">启动</button>
+          <button class="danger" onclick="act('request_power',{action:'stop'})">停止</button>
+        </div>
+        <div class="muted" style="margin-top:6px">启停要走确认队列</div>
+      </div>
+
+      <div class="card" id="pend-card" style="display:none">
+        <h3>待确认 <span id="p-n"></span></h3>
+        <div id="p-list"></div>
+      </div>
+
+      <div class="card">
+        <h3>评测趋势</h3>
+        <div class="bars" id="bars"></div>
+        <div class="muted" id="bars-hint" style="margin-top:5px">echo 基线 0.2</div>
+      </div>
+
+      <div class="card">
+        <h3>奖惩</h3>
+        <div style="display:flex;gap:12px;align-items:baseline;margin-bottom:4px">
+          <span><b class="ok" id="rw-win" style="font-size:19px">0</b>
+            <span class="muted">奖励</span></span>
+          <span><b class="bad" id="rw-lose" style="font-size:19px">0</b>
+            <span class="muted">惩罚</span></span>
+          <span style="flex:1"></span>
+          <span class="muted">均分 <b id="rw-avg">—</b></span>
+        </div>
+        <svg id="cumchart" viewBox="0 0 260 62" style="width:100%;height:62px"></svg>
+        <div class="muted">累计净分（奖 +1 / 惩 −1），看走势不看绝对值</div>
+        <div class="kv" style="margin-top:6px">
+          <span>错题本</span><span><b id="rw-lessons">0</b> 条</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>分类得分</h3>
+        <div id="catbars"></div>
+        <div class="muted" style="margin-top:5px">哪一类最弱，语料就该往哪补</div>
+      </div>
+
+      <div class="card">
+        <h3>最常错的题</h3>
+        <div id="misslist" class="muted">还没有错题</div>
+        <button class="wide danger" style="margin-top:7px;font-size:12px"
+                onclick="clearLessons()">清空错题本</button>
+      </div>
+
+      <div class="card">
+        <h3>状态</h3>
+        <div class="kv"><span>容器</span><span id="k-state">—</span></div>
+        <div class="kv"><span>网段</span><span id="k-net">—</span></div>
+        <div class="kv"><span>出网</span><span id="k-egress">—</span></div>
+        <div class="kv"><span>显存</span><span id="k-mem">—</span></div>
+        <div class="kv"><span>题库</span><span id="k-eval">—</span></div>
+        <div class="kv"><span>语料</span><span id="k-corpus">—</span></div>
+      </div>
+
+      <div class="card">
+        <h3>回答走哪条路</h3>
+        <div id="routes"></div>
+        <div id="route-warn" class="muted" style="margin-top:6px"></div>
+      </div>
+
+      <div class="card">
+        <h3>管家</h3>
+        <div class="kv"><span>监控采集</span><span id="kp-state">—</span></div>
+        <div class="grid2" style="margin-top:6px">
+          <button id="kp-on" onclick="keeper('start')">开启</button>
+          <button id="kp-off" class="danger" onclick="keeper('stop')">关闭</button>
+        </div>
+        <div class="muted" style="margin-top:6px">
+          管家只负责看和记。关掉它培养皿照常跑，只是没人盯着、状态不再刷新。
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>投喂语料</h3>
+        <div id="drop" onclick="document.getElementById('fpick').click()">
+          <div style="font-size:22px">＋</div>
+          <div>点这里选文件，或直接拖进来</div>
+          <div class="muted" style="margin-top:3px">存进语料区，容器里就是 /corpus</div>
+        </div>
+        <input type="file" id="fpick" multiple style="display:none" onchange="upload(this.files)">
+        <div id="upinfo" class="muted" style="margin-top:6px"></div>
+        <details style="margin-top:8px">
+          <summary class="muted" style="cursor:pointer">用路径投喂（大目录用这个）</summary>
+          <input type="text" id="feedpath" placeholder="文件或目录完整路径" style="margin-top:6px">
+          <button class="wide" style="margin-top:5px" onclick="feed()">登记并投喂</button>
+        </details>
+      </div>
+
+      <div class="card">
+        <h3>快照</h3>
+        <div id="snaps" class="muted">—</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<dialog id="deskdlg">
+  <div class="dlghead">
+    <b>培养皿桌面</b>
+    <span class="muted">出不了外网，但你可以在里面自由操作</span>
+    <button onclick="window.open(DESK,'_blank')">新窗口</button>
+    <button onclick="closeDesk()">关闭</button>
+  </div>
+  <!-- allow=fullscreen：不给的话 noVNC 的全屏按钮会抛
+       "Disallowed by permissions policy"，整个界面糊一个红色错误框 -->
+  <iframe id="deskframe" allow="fullscreen; clipboard-read; clipboard-write"
+          style="width:100%;height:74vh;border:0;display:block;background:#000"></iframe>
+</dialog>
+
+<div id="toast"></div>
+
+<script>
+const DESK = 'http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=remote&reconnect=1';
+let cur = {ledger: 0, trace: 0};
+let busy = false, pinned = true, firstLoad = true;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s)
+  .replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const hhmm = ts => (ts || '').slice(11, 19) || '';
+
+function toast(m, bad) {
+  const t = $('toast');
+  t.textContent = m;
+  t.style.borderColor = bad ? 'var(--bad)' : 'var(--acc)';
+  t.style.display = 'block';
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.style.display = 'none', 4500);
+}
+
+function autoGrow(el) {
+  el.style.height = 'auto';
+  el.style.height = Math.min(150, el.scrollHeight) + 'px';
+}
+function onKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); }
+}
+
+// 贴底才自动滚：用户往上翻历史时不该被拽回来
+$('feed').addEventListener('scroll', () => {
+  const el = $('feed');
+  pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+});
+function scrollDown(force) {
+  if (pinned || force) $('feed').scrollTop = $('feed').scrollHeight;
+}
+
+function addEvent(e) {
+  const box = $('feed');
+  const div = document.createElement('div');
+
+  if (e.source === 'trace') {
+    div.className = 'qa';
+    const tag = e.eval_id ? `评测 ${esc(e.eval_id)}` : '我问';
+    div.innerHTML =
+      `<div class="bub q"><div class="lab">${tag} · ${hhmm(e.ts)}</div>${esc(e.title)}</div>` +
+      `<div class="bub a"><div class="lab">培养皿${e.backend ? ' · ' + esc(e.backend) : ''}</div>${esc(e.detail)}</div>`;
+  } else {
+    div.className = 'ev ' + (e.kind || '');
+    div.innerHTML =
+      `<div class="ic">${esc(e.icon)}</div>` +
+      `<div class="body"><div class="t">${esc(e.title)}</div>` +
+      (e.detail ? `<div class="d">${esc(e.detail)}</div>` : '') + `</div>` +
+      `<div class="when">${hhmm(e.ts)}</div>`;
+  }
+  box.appendChild(div);
+  while (box.children.length > 400) box.removeChild(box.firstChild);
+}
+
+async function pullEvents() {
+  try {
+    const r = await fetch(`/api/events?ledger=${cur.ledger}&trace=${cur.trace}`);
+    const j = await r.json();
+    if (firstLoad) {
+      $('feed').innerHTML = '';
+      (j.events || []).slice(-60).forEach(addEvent);
+      firstLoad = false;
+      scrollDown(true);
+    } else if (j.events && j.events.length) {
+      j.events.forEach(addEvent);
+      scrollDown();
+    }
+    cur.ledger = j.ledger_at;
+    cur.trace = j.trace_at;
+  } catch (e) { /* 后端没起来时静默重试 */ }
+}
+
+async function act(name, body) {
+  if (busy) return;
+  busy = true;
+  document.querySelectorAll('button').forEach(b => b.disabled = true);
+  try {
+    const r = await fetch('/api/do/' + name, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body || {})
+    });
+    const j = await r.json();
+    if (j.ok === false) toast('失败：' + (j.error || '未知'), true);
+    else if (j.pending_id) toast('已进待确认队列，右侧点批准才执行');
+    else if (j.mean_score !== undefined) toast('评测完成，均分 ' + j.mean_score);
+    else if (j.name) toast('快照 ' + j.name);
+    else if (j.count !== undefined) toast('已登记 ' + j.count + ' 个文件');
+    await Promise.all([pullEvents(), loadState()]);
+    return j;
+  } catch (e) { toast('请求出错：' + e, true); }
+  finally {
+    busy = false;
+    document.querySelectorAll('button').forEach(b => b.disabled = false);
+  }
+}
+
+async function ask() {
+  const el = $('q'), p = el.value.trim();
+  if (!p || busy) return;
+  el.value = ''; autoGrow(el);
+  $('hint').textContent = '派发中…';
+  await act('ask', {prompt: p});
+  $('hint').textContent = '培养皿断网，问题走挂载目录送进去，每一次问答都会留痕';
+}
+
+function feed() {
+  const p = $('feedpath').value.trim();
+  if (!p) return toast('先填路径', true);
+  act('feed', {path: p});
+  $('feedpath').value = '';
+}
+
+// 回滚会覆盖当前的数据、题库和配置，必须挡一道。
+// 之前没挡，连点直接穿透——账本里留下 135 次回滚，快照列表被
+// 自动生成的 pre-rollback 塞满（2026-08-19 实测）
+let lastRollback = 0;
+function askRollback(name) {
+  if (Date.now() - lastRollback < 3000) {
+    return toast('刚回滚过，等三秒再操作', true);
+  }
+  if (!confirm(`确定回滚到 ${name} ？\n\n当前的数据、题库和配置会被这个快照覆盖。\n（回滚前会自动打一个保险快照，所以这一步本身也可撤销）`)) {
+    return;
+  }
+  lastRollback = Date.now();
+  act('rollback', {name});
+}
+
+function toggleSide() {
+  if (window.innerWidth <= 1100) {
+    document.body.classList.toggle('side-open');   // 窄屏：整块换过来
+  } else {
+    const s = $('side');                            // 宽屏：本来就在，闪一下指出位置
+    s.scrollIntoView({behavior: 'smooth'});
+    s.classList.remove('flash');
+    void s.offsetWidth;
+    s.classList.add('flash');
+  }
+}
+
+let routeNow = 'dish';
+
+async function loadRoutes() {
+  try {
+    const r = await fetch('/api/do/provider_status', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'
+    });
+    const j = await r.json();
+    routeNow = j.answer_via || 'dish';
+    const ps = j.providers || {};
+
+    let html = `<div class="kv" style="align-items:center">
+      <span>${routeNow === 'dish' ? '<b class="ok">培养皿</b>' : '培养皿'}
+        <span class="muted">断网·本地</span></span>
+      <button style="padding:3px 9px;font-size:11px" ${routeNow === 'dish' ? 'disabled' : ''}
+        onclick="setRoute('dish')">${routeNow === 'dish' ? '当前' : '切过去'}</button></div>`;
+
+    for (const [name, p] of Object.entries(ps)) {
+      const on = routeNow === name;
+      html += `<div class="kv" style="align-items:center">
+        <span>${on ? '<b class="warn">' + esc(name) + '</b>' : esc(name)}
+          <span class="muted">${p.configured ? '已配密钥' : '未配密钥'}</span></span>
+        <button style="padding:3px 9px;font-size:11px"
+          ${on || !p.configured ? 'disabled' : ''}
+          onclick="setRoute('${esc(name)}')">${on ? '当前' : '切过去'}</button></div>`;
+    }
+    $('routes').innerHTML = html;
+    $('route-warn').innerHTML = routeNow === 'dish'
+      ? '问答走培养皿：断网、留痕、计入它的能力评估。'
+      : '<span class="warn">隔离已旁路</span>：这条路直连云端 API，问答<b>不经过培养皿</b>，也不代表它的能力。账本里会标出来。';
+  } catch (e) { /* 后端没起来时静默 */ }
+}
+
+async function setRoute(route) {
+  if (route !== 'dish' &&
+      !confirm(`切到 ${route} ？\n\n这条路径直连云端 API：\n· 问题不进培养皿，隔离被旁路\n· 会产生 API 费用\n· 答案不计入培养皿的能力评估\n\n账本里会记下每一条走的是哪条路。`)) {
+    return;
+  }
+  const j = await act('answer_via', {route});
+  if (j && j.ok) {
+    toast(j.warn || '已切到培养皿', route !== 'dish');
+    await loadRoutes();
+  }
+}
+
+// 累计净分折线：横轴是事件顺序不是时间，纵轴是奖惩净值。
+// 只有走势有意义——一路向下说明模型在同类问题上反复栽跟头。
+function drawCum(timeline) {
+  const svg = $('cumchart');
+  if (!timeline || !timeline.length) {
+    svg.innerHTML = '<text x="130" y="34" fill="#8b949e" font-size="10" ' +
+                    'text-anchor="middle">还没有奖惩记录</text>';
+    return;
+  }
+  const W = 260, H = 62, pad = 5;
+  const vals = timeline.map(t => t.cum);
+  const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+  const span = (hi - lo) || 1;
+  const x = i => pad + i * (W - 2 * pad) / Math.max(timeline.length - 1, 1);
+  const y = v => H - pad - (v - lo) * (H - 2 * pad) / span;
+
+  const pts = timeline.map((t, i) => `${x(i).toFixed(1)},${y(t.cum).toFixed(1)}`).join(' ');
+  const zero = y(0).toFixed(1);
+  const last = vals[vals.length - 1];
+  const color = last >= 0 ? 'var(--ok)' : 'var(--bad)';
+
+  svg.innerHTML =
+    `<line x1="0" y1="${zero}" x2="${W}" y2="${zero}"
+       stroke="#30363d" stroke-dasharray="2,2" stroke-width="1"/>` +
+    `<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.6"
+       stroke-linejoin="round"/>` +
+    `<circle cx="${x(timeline.length - 1).toFixed(1)}" cy="${y(last).toFixed(1)}"
+       r="2.6" fill="${color}"/>` +
+    `<text x="${W - 3}" y="11" fill="${color}" font-size="10"
+       text-anchor="end">${last > 0 ? '+' : ''}${last}</text>`;
+}
+
+function drawCategories(byCat) {
+  const box = $('catbars');
+  const names = Object.keys(byCat || {});
+  if (!names.length) { box.innerHTML = '<div class="muted">还没有数据</div>'; return; }
+  names.sort((a, b) => byCat[a].avg - byCat[b].avg);   // 最弱的排最前
+  box.innerHTML = names.map(n => {
+    const d = byCat[n];
+    const pct = Math.round(d.avg * 100);
+    const col = d.avg >= 0.5 ? 'var(--ok)' : d.avg >= 0.25 ? 'var(--warn)' : 'var(--bad)';
+    return `<div style="margin-bottom:5px">
+      <div style="display:flex;justify-content:space-between;font-size:11.5px">
+        <span>${esc(n)}</span>
+        <span class="muted">${d.avg} <span style="opacity:.6">(${d.win}/${d.n})</span></span>
+      </div>
+      <div style="height:5px;background:#21262d;border-radius:3px;overflow:hidden">
+        <div style="height:100%;width:${pct}%;background:${col}"></div>
+      </div></div>`;
+  }).join('');
+}
+
+function drawMisses(top) {
+  const box = $('misslist');
+  if (!top || !top.length) { box.innerHTML = '<div class="muted">还没有错题</div>'; return; }
+  box.innerHTML = top.map(L =>
+    `<div class="kv" style="align-items:flex-start">
+       <span style="flex:1;font-size:11.5px;color:var(--ink)">
+         ${esc((L.question || '').slice(0, 34))}${(L.question || '').length > 34 ? '…' : ''}
+       </span>
+       <span class="bad">×${L.miss_count}</span>
+     </div>`).join('');
+}
+
+async function clearLessons() {
+  if (!confirm('清空错题本？\n\n模型就不再能参考这些旧错误了。\n奖惩历史不会被清。')) return;
+  const j = await act('lesson_clear', {});
+  if (j && j.ok) toast(`已清空 ${j.removed} 条错题`);
+}
+
+async function keeper(action) {
+  const j = await act('keeper', {action});
+  if (j) toast(j.running ? '管家已开启，恢复采集' : '管家已关闭，状态不再刷新');
+}
+
+async function upload(files) {
+  if (!files || !files.length) return;
+  const fd = new FormData();
+  let total = 0;
+  for (const f of files) { fd.append('file', f, f.name); total += f.size; }
+  $('upinfo').textContent = `上传中… ${files.length} 个文件 / ${(total/1024).toFixed(0)} KB`;
+  try {
+    const r = await fetch('/api/upload', {method: 'POST', body: fd});
+    const j = await r.json();
+    if (j.ok) {
+      $('upinfo').innerHTML =
+        `<span class="ok">已存入语料区：${j.count} 个文件</span><br>容器里路径 /corpus`;
+      toast(`上传成功 ${j.count} 个文件`);
+    } else {
+      $('upinfo').innerHTML = `<span class="bad">失败：${esc(j.error)}</span>`;
+    }
+    await Promise.all([pullEvents(), loadState()]);
+  } catch (e) {
+    $('upinfo').innerHTML = `<span class="bad">上传出错：${esc(e)}</span>`;
+  }
+  $('fpick').value = '';
+}
+
+// 拖拽上传：整页阻止默认行为，否则浏览器会直接打开文件
+['dragenter','dragover','dragleave','drop'].forEach(ev =>
+  document.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); }));
+window.addEventListener('DOMContentLoaded', () => {
+  const dz = $('drop');
+  if (!dz) return;
+  dz.addEventListener('dragover', () => dz.classList.add('over'));
+  dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+  dz.addEventListener('drop', e => {
+    dz.classList.remove('over');
+    upload(e.dataTransfer.files);
+  });
+});
+
+function openDesk() {
+  $('deskframe').src = DESK;
+  $('deskdlg').showModal();
+}
+function closeDesk() {
+  $('deskframe').src = 'about:blank';
+  $('deskdlg').close();
+}
+
+async function loadState() {
+  try {
+    const s = await (await fetch('/api/state')).json();
+    const d = s.dish || {}, g = s.gpu || {}, c = s.config || {};
+    const run = d.state === 'running';
+
+    $('d-dot').style.background = run ? 'var(--ok)' : 'var(--bad)';
+    $('c-state').textContent = run ? '运行中' : (d.state || '未知');
+    $('c-iso').textContent = d.network === 'none' ? '完全无网'
+      : (s.internal_net ? '内部网段' : (d.network || '—'));
+    $('c-backend').textContent = c.backend === 'echo' ? 'echo（未接模型）' : (c.backend || '—');
+    $('c-gpu').textContent = g.mem_used_mb ? `${g.mem_used_mb}/${g.mem_total_mb}MB` : '—';
+
+    $('k-state').innerHTML = run ? '<span class="ok">running</span>'
+                                 : `<span class="bad">${esc(d.state || '—')}</span>`;
+    $('k-net').textContent = d.network || '—';
+    $('k-egress').innerHTML = s.internal_net
+      ? '<span class="ok">无外网路由</span>' : '<span class="warn">未确认</span>';
+    $('k-mem').textContent = g.mem_used_mb ? `${g.mem_used_mb} / ${g.mem_total_mb} MB` : '—';
+    $('k-eval').textContent = s.evalset_count + ' 题';
+    $('k-corpus').textContent = s.corpus_count + ' 份';
+
+    // 管家状态：顶部小圆点 + 侧栏按钮联动
+    const kr = s.keeper_running;
+    $('k-dot').style.background = kr ? 'var(--ok)' : 'var(--bad)';
+    $('k-run').textContent = kr ? '在盯着' : '已关闭';
+    $('kp-state').innerHTML = kr
+      ? '<span class="ok">运行中</span>' : '<span class="bad">已停止</span>';
+    $('c-route').innerHTML = routeNow === 'dish'
+      ? '<span class="ok">培养皿</span>'
+      : '<span class="warn">' + esc(routeNow) + '·旁路</span>';
+    $('kp-on').disabled = kr;
+    $('kp-off').disabled = !kr;
+
+    const h = s.eval_history || [];
+    if (h.length) {
+      $('c-score').textContent = h[h.length - 1].score;
+      $('bars').innerHTML = h.slice(-24).map(x =>
+        `<div class="bar1" style="height:${Math.max(2, x.score * 100)}%"
+          title="${esc(x.ts)} ${x.score} ${esc(x.backend)}"></div>`).join('');
+    } else {
+      $('bars').innerHTML = '<div class="muted">还没跑过</div>';
+    }
+
+    const rw = s.reward || {};
+    $('rw-win').textContent = rw.rewards || 0;
+    $('rw-lose').textContent = rw.penalties || 0;
+    $('rw-avg').textContent = rw.avg_score != null ? rw.avg_score : '—';
+    $('rw-lessons').textContent = rw.lessons || 0;
+    drawCum(rw.timeline);
+    drawCategories(rw.by_category);
+    drawMisses(rw.top_misses);
+    $('c-lessons').textContent = rw.lessons || 0;
+
+    const p = s.pending || {}, keys = Object.keys(p);
+    $('pend-card').style.display = keys.length ? 'block' : 'none';
+    $('p-n').textContent = keys.length ? `(${keys.length})` : '';
+    $('p-list').innerHTML = keys.map(k => {
+      const it = p[k];
+      return `<div class="pend">
+        <div><b>${esc(it.action)}</b> <span class="muted">${esc(it.who)} · ${hhmm(it.ts)}</span></div>
+        <div class="muted" style="margin:3px 0">${esc(it.why)}</div>
+        <button class="primary" onclick="act('approve',{id:'${k}'})">批准</button>
+        <button class="danger" onclick="act('reject',{id:'${k}'})">放弃</button>
+      </div>`;
+    }).join('');
+
+    // 只列手动快照。pre-rollback / pre-power 这些是系统自动打的保险，
+    // 混进可点列表里会把真正想回的那个挤没，而且它们本身就是回滚产生的噪音
+    const manual = (s.snapshots || []).filter(n => !/-pre-/.test(n));
+    const autoN = (s.snapshots || []).length - manual.length;
+    $('snaps').innerHTML = (manual.slice(-6).reverse().map(n =>
+      `<div class="kv"><span style="font-family:var(--mono);font-size:11px">${esc(n)}</span>
+       <button style="padding:2px 7px;font-size:11px"
+         onclick="askRollback('${esc(n)}')">回滚</button></div>`).join('')
+      || '<div class="muted">还没有手动快照</div>')
+      + (autoN ? `<div class="muted" style="margin-top:5px">另有 ${autoN} 个自动保险快照（已隐藏）</div>` : '');
+  } catch (e) {
+    $('c-state').textContent = '面板连不上后端';
+    $('d-dot').style.background = 'var(--bad)';
+  }
+}
+
+pullEvents(); loadState(); loadRoutes();
+setInterval(() => { if (!busy) pullEvents(); }, 1200);   // 动作流：1.2 秒
+setInterval(() => { if (!busy) { loadState(); loadRoutes(); } }, 5000);    // 状态：5 秒够
+</script>
+</body>
+</html>

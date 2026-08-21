@@ -1,0 +1,17 @@
+# 密钥：绝不进版本控制
+secrets.json
+secrets.json.tmp
+
+# 运行时产物
+.venv/
+logs/
+snapshots/
+exchange/
+data/corpus/
+models/
+__pycache__/
+*.pyc
+
+# 内部素材：接单文案、求职面试准备、临时切块文件
+# 这些是给自己看的策略文档，公开出去等于把底牌摊给客户和面试官
+发布素材/

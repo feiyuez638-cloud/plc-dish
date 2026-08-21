@@ -1,0 +1,45 @@
+{
+  "domain": "plc",
+  "domain_note": "换领域只改这里和 evalset 路径，管家与快照机制不动",
+  "distro": "Ubuntu-24.04",
+  "container": "dish",
+  "network": "none",
+  "model_path": "/models/models/Qwen--Qwen3-4B-Base/snapshots/master",
+  "model_note": "底座模型（未做指令微调），4bit 量化加载。换模型改这里即可，架构不绑定",
+  "generator": {
+    "active": "",
+    "note": "造训练数据用哪个模型，不写死。候选：deepseek / codex / local",
+    "candidates": [
+      "deepseek",
+      "codex",
+      "local"
+    ]
+  },
+  "evalset": "evalset/plc.jsonl",
+  "collect_interval_sec": 10,
+  "snapshot_targets": [
+    "data",
+    "evalset",
+    "config.json"
+  ],
+  "auto_allowed": [
+    "snapshot",
+    "rollback",
+    "retry",
+    "feed",
+    "trace"
+  ],
+  "needs_approval": [
+    "config_set",
+    "load_model",
+    "power"
+  ],
+  "snapshot_copy_below_mb": 8,
+  "backend": "transformers",
+  "backend_note": "echo=不加载模型只回声（框架阶段默认）/ transformers=HF权重 / llamacpp=GGUF",
+  "exchange_note": "培养皿断网，管家与它之间只有 exchange/ 这一条挂载通道",
+  "isolation": "container",
+  "answer_via": "dish",
+  "model_name": "Qwen3-4B-Base",
+  "load_4bit": true
+}
