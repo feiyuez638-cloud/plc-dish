@@ -14,14 +14,14 @@
 
 现象非常有迷惑性：
 
-```
+```text
 [06:34:41] transformers 后端已加载: Qwen3-4B-Base（设备 cuda:0）
 [06:34:41] 培养皿就绪，后端=transformers
 ```
 
 显存占用 4390 MiB，`nvidia-smi` 能看到，日志一片正常。然后第一次提问：
 
-```
+```python
 File "triton/runtime/jit.py", line 713, in run
     device = driver.active.get_current_device()
 RuntimeError: Failed to find C compiler. Please specify via CC environment variable
@@ -61,7 +61,7 @@ wsl --import Ubuntu-24.04 D:\WSL\Ubuntu-24.04 ubuntu.tar.gz
 
 **注意**：`cdimages.ubuntu.com/ubuntu-wsl/noble/daily-live/` 下的 **daily 构建版导入会失败**：
 
-```
+```text
 var/spool/mail: Failed to create dir 'var': No such file or directory
 bsdtar: Error exit delayed from previous errors.
 ```
@@ -109,7 +109,7 @@ echo "deb [signed-by=/etc/apt/keyrings/nvidia-container-toolkit.asc] \
 
 **实测：完全不生效。**
 
-```
+```bash
 $ docker port dish
 （空）
 $ docker ps
@@ -259,7 +259,7 @@ nohup dockerd &
 环境跑通之后，我做了一件事——让模型答错的题自动进"错题本"，
 下次遇到相似问题时把上次的正确答法注入上下文。然后同一批题跑两遍：
 
-```
+```text
 闭卷（不给参考）  0.225
 开卷（给错题本）  0.800
 ```
