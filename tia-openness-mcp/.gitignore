@@ -1,0 +1,9 @@
+bin/
+*.dll
+*.exe
+*.ap*
+*.zap*
+*.xml
+*.scl
+*.log
+.env*
